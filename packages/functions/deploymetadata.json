@@ -1,0 +1,432 @@
+{
+  "runtime": "TypeScript",
+  "functionsMetadata": [
+    {
+      "name": "getScreener",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getScreener"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Storage",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Storage"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<ScreenerReport>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Storage>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getScreener',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<ScreenerReport> => {\n    const headers = { Authorization: `Bearer ${ctx.Tokens.Storage}` };\n    // Each notebook writes its own file; read all three together and merge them.\n    const readOptional = async (url: string): Promise<Record<string, unknown> | null> => {\n      try {\n        const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });\n        return res.ok ? ((await res.json()) as Record<string, unknown>) : null;\n      } catch {\n        return null;\n      }\n    };\n    try {\n      const [response, sectors, metals] = await Promise.all([\n        fetch(REPORT_URL, { headers, signal: AbortSignal.timeout(15000) }),\n        readOptional(SECTORS_URL),\n        readOptional(METALS_URL),\n      ]);\n      if (response.status === 404) {\n        return emptyReport('No screener report yet. Press Refresh to run the screener.');\n      }\n      if (!response.ok) return emptyReport(httpError('OneLake', response.status));\n      const raw = (await response.json()) as Record<string, unknown>;\n      if (sectors) raw.sectors = sectors.sectors;\n      if (metals) raw.metals = metals;\n      return mapReport(raw);\n    } catch (error) {\n      console.error('getScreener failed', error instanceof Error ? error.name : 'unknown');\n      return emptyReport('Could not read the screener report from the Lakehouse.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getAccuracy",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getAccuracy"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Storage",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Storage"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<AccuracyReport>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Storage>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getAccuracy',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<AccuracyReport> => {\n    try {\n      const response = await fetch(ACCURACY_URL, {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(15000),\n      });\n      if (response.status === 404) {\n        return emptyAccuracy('No track record yet. It is created by the next screener scan.');\n      }\n      if (!response.ok) return emptyAccuracy(httpError('OneLake', response.status));\n      return mapAccuracy((await response.json()) as Record<string, unknown>);\n    } catch (error) {\n      console.error('getAccuracy failed', error instanceof Error ? error.name : 'unknown');\n      return emptyAccuracy('Could not read the track record from the Lakehouse.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getStockIndex",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getStockIndex"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Storage",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Storage"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<StockIndex>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Storage>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getStockIndex',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockIndex> => {\n    try {\n      const response = await fetch(STOCK_INDEX_URL, {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(20000),\n      });\n      if (response.status === 404) {\n        return emptyIndex('The stock list is not built yet. Press Refresh to run the stock lookup notebook.');\n      }\n      if (!response.ok) return emptyIndex(httpError('OneLake', response.status));\n      return mapIndex((await response.json()) as Record<string, unknown>);\n    } catch (error) {\n      console.error('getStockIndex failed', error instanceof Error ? error.name : 'unknown');\n      return emptyIndex('Could not read the stock list from the Lakehouse.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getStockProfile",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getStockProfile"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Storage",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Storage"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<StockProfile>",
+        "fabricFunctionParameters": [
+          {
+            "name": "symbol",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Storage>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getStockProfile',\n  async (\n    symbol: string,\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockProfile> => {\n    const sym = symbol.trim().toUpperCase().replace(/\\.NS$/, '');\n    if (!STOCK_SYMBOL.test(sym)) return emptyProfile(sym, 'Not a valid NSE symbol.');\n    try {\n      const response = await fetch(stockUrl(sym), {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(15000),\n      });\n      if (response.status === 404) {\n        return emptyProfile(sym, `${sym} is not covered. The lookup covers stocks and ETFs listed on NSE.`);\n      }\n      if (!response.ok) return emptyProfile(sym, httpError('OneLake', response.status));\n      const raw = (await response.json()) as Record<string, unknown>;\n      // ETFs don't report results, so there are no results headlines to look for.\n      const news = raw.is_etf === true ? [] : await fetchResultsNews(sym, typeof raw.company === 'string' ? raw.company : sym);\n      return mapProfile(raw, news);\n    } catch (error) {\n      console.error('getStockProfile failed', error instanceof Error ? error.name : 'unknown');\n      return emptyProfile(sym, 'Could not read this stock from the Lakehouse.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getTopPicksHistory",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getTopPicksHistory"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Storage",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Storage"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<TopPicksHistory>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Storage>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getTopPicksHistory',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<TopPicksHistory> => {\n    try {\n      const response = await fetch(TOP_PICKS_URL, {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(15000),\n      });\n      if (response.status === 404) {\n        return emptyTopPicks('No stored top picks yet. They are saved by the next screener scan.');\n      }\n      if (!response.ok) return emptyTopPicks(httpError('OneLake', response.status));\n      return mapTopPicks((await response.json()) as Record<string, unknown>);\n    } catch (error) {\n      console.error('getTopPicksHistory failed', error instanceof Error ? error.name : 'unknown');\n      return emptyTopPicks('Could not read the top picks history from the Lakehouse.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "runScreener",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "runScreener"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Fabric",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Fabric"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<ScreenerRun>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Fabric>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'runScreener',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Fabric>\n  ): Promise<ScreenerRun> => {\n    const headers = { Authorization: `Bearer ${ctx.Tokens.Fabric}` };\n    try {\n      const jobs = await Promise.all(\n        NOTEBOOKS.map(async (nb): Promise<NotebookJob> => {\n          const base = `${FABRIC_API}/workspaces/${WORKSPACE_ID}/items/${nb.id}/jobs/instances`;\n          const start = await fetch(`${base}?jobType=RunNotebook`, { method: 'POST', headers, signal: AbortSignal.timeout(20000) });\n          if (start.status !== 202 && !start.ok) {\n            return { notebook: nb.key, label: nb.label, jobId: null, status: 'Failed', failureReason: httpError('Fabric', start.status) };\n          }\n          let jobId = (start.headers.get('location') ?? '').split('/').pop() ?? '';\n          if (!JOB_ID_PATTERN.test(jobId)) {\n            // Fall back to the newest run when the Location header is not exposed.\n            const latest = await fetch(base, { headers, signal: AbortSignal.timeout(15000) });\n            const body = latest.ok ? ((await latest.json()) as { value?: Array<{ id?: string }> }) : {};\n            jobId = body.value?.[0]?.id ?? '';\n          }\n          return JOB_ID_PATTERN.test(jobId)\n            ? { notebook: nb.key, label: nb.label, jobId, status: 'NotStarted', failureReason: null }\n            : { notebook: nb.key, label: nb.label, jobId: null, status: 'Failed', failureReason: 'run id was not returned' };\n        })\n      );\n      return summariseRun(jobs);\n    } catch (error) {\n      console.error('runScreener failed', error instanceof Error ? error.name : 'unknown');\n      return runFailure('Could not start the screener notebooks.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getScreenerRun",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getScreenerRun"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Fabric",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Fabric"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<ScreenerRun>",
+        "fabricFunctionParameters": [
+          {
+            "name": "jobs",
+            "dataType": "string[]",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Fabric>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getScreenerRun',\n  async (\n    jobs: string[],\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Fabric>\n  ): Promise<ScreenerRun> => {\n    const headers = { Authorization: `Bearer ${ctx.Tokens.Fabric}` };\n    try {\n      const states = await Promise.all(\n        jobs.slice(0, NOTEBOOKS.length).map(async (token): Promise<NotebookJob> => {\n          const [key, jobId = ''] = token.split(':');\n          const nb = NOTEBOOKS.find((n) => n.key === key);\n          if (!nb || !JOB_ID_PATTERN.test(jobId)) {\n            return { notebook: key ?? '', label: key ?? 'Unknown', jobId: null, status: 'Failed', failureReason: 'invalid run id' };\n          }\n          const response = await fetch(`${FABRIC_API}/workspaces/${WORKSPACE_ID}/items/${nb.id}/jobs/instances/${jobId}`, {\n            headers,\n            signal: AbortSignal.timeout(15000),\n          });\n          if (!response.ok) {\n            return { notebook: nb.key, label: nb.label, jobId, status: 'Failed', failureReason: httpError('Fabric', response.status) };\n          }\n          return mapJob(nb.key, nb.label, (await response.json()) as Record<string, unknown>);\n        })\n      );\n      return summariseRun(states);\n    } catch (error) {\n      console.error('getScreenerRun failed', error instanceof Error ? error.name : 'unknown');\n      return runFailure('Could not check the screener run.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getPriceHistory",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getPriceHistory"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<PriceHistory>",
+        "fabricFunctionParameters": [
+          {
+            "name": "ticker",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "range",
+            "dataType": "string",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getPriceHistory',\n  async (ticker: string, range: string): Promise<PriceHistory> => {\n    const symbol = ticker.trim().toUpperCase();\n    const spec = RANGES[range];\n    if (!CHART_TICKER.test(symbol)) return historyFailure(symbol, range, 'Not a valid ticker.');\n    if (!spec) return historyFailure(symbol, range, 'Unknown range.');\n    try {\n      const response = await fetch(\n        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${spec.range}&interval=${spec.interval}`,\n        { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) }\n      );\n      if (!response.ok) return historyFailure(symbol, range, `Price provider returned ${response.status}.`);\n      const body = (await response.json()) as {\n        chart?: { result?: Array<{\n          meta?: { currency?: string; chartPreviousClose?: number };\n          timestamp?: number[];\n          indicators?: { quote?: Array<{ close?: Array<number | null> }> };\n        }> | null };\n      };\n      const result = body.chart?.result?.[0];\n      const times = result?.timestamp ?? [];\n      const closes = result?.indicators?.quote?.[0]?.close ?? [];\n      const points: PricePoint[] = [];\n      closes.forEach((close, i) => {\n        if (typeof close === 'number' && Number.isFinite(close) && times[i]) {\n          points.push({ t: new Date(times[i] * 1000).toISOString(), close: Math.round(close * 100) / 100 });\n        }\n      });\n      if (points.length < 2) return historyFailure(symbol, range, 'Not enough price history for this range.');\n      // For 1D the move is measured from the previous session's close, like a quote screen.\n      const base = range === '1D' && typeof result?.meta?.chartPreviousClose === 'number'\n        ? result.meta.chartPreviousClose\n        : points[0].close;\n      const last = points[points.length - 1].close;\n      const values = points.map((p) => p.close);\n      return {\n        ok: true,\n        error: null,\n        ticker: symbol,\n        range,\n        currency: result?.meta?.currency ?? null,\n        points: points.slice(-400),\n        changePct: base ? Math.round(((last - base) / base) * 10000) / 100 : null,\n        high: Math.max(...values),\n        low: Math.min(...values),\n        since: points[0].t,\n      };\n    } catch (error) {\n      const timedOut = error instanceof Error && error.name === 'TimeoutError';\n      return historyFailure(symbol, range, timedOut ? 'Price provider timed out.' : 'Could not reach price provider.');\n    }\n  },\n  []\n)"
+    },
+    {
+      "name": "getLotSizes",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getLotSizes"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<LotSize[]>",
+        "fabricFunctionParameters": [
+          {
+            "name": "symbols",
+            "dataType": "string[]",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getLotSizes',\n  async (symbols: string[]): Promise<LotSize[]> => {\n    const unique = [...new Set(symbols.map((s) => s.trim().toUpperCase()))].filter(Boolean).slice(0, 60);\n    const { month, lots } = await loadLots();\n    return unique.map((symbol) => {\n      const nse = symbol === '^NSEI' ? 'NIFTY' : symbol === '^NSEBANK' ? 'BANKNIFTY' : symbol.replace(/\\.NS$/, '');\n      const lot = lots.get(nse) ?? null;\n      return { symbol, lot, contractMonth: lot ? month : null, inFno: lot !== null };\n    });\n  },\n  []\n)"
+    },
+    {
+      "name": "getLiveQuotes",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "getLiveQuotes"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<LiveQuote[]>",
+        "fabricFunctionParameters": [
+          {
+            "name": "symbols",
+            "dataType": "string[]",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'getLiveQuotes',\n  async (symbols: string[]): Promise<LiveQuote[]> => {\n    const unique = [...new Set(symbols.map((s) => s.trim().toUpperCase()))]\n      .filter((s) => s.length > 0)\n      .slice(0, MAX_LIVE);\n    const results: LiveQuote[] = [];\n    for (let i = 0; i < unique.length; i += 8) {\n      results.push(...(await Promise.all(unique.slice(i, i + 8).map(fetchLive))));\n    }\n    return results;\n  },\n  []\n)"
+    },
+    {
+      "name": "refreshMarket",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "refreshMarket"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<QuoteResult[]>",
+        "fabricFunctionParameters": [
+          {
+            "name": "symbols",
+            "dataType": "string[]",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'refreshMarket',\n  async (symbols: string[]): Promise<QuoteResult[]> => {\n    const unique = [\n      ...new Set(symbols.map((symbol) => symbol.trim().toUpperCase())),\n    ]\n      .filter((symbol) => symbol.length > 0)\n      .slice(0, MAX_SYMBOLS);\n    return Promise.all(unique.map(fetchQuote));\n  },\n  []\n)"
+    }
+  ]
+}
