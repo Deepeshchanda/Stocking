@@ -44,7 +44,7 @@ rules = [cell_starting(t) for t in ("---- Indicators", "---- Candlestick pattern
 news_defs = until(cell_starting("---- News (free RSS)"), "news = []")
 writer = cell_starting("---- Write to the Lakehouse")
 helpers = "# %%\n# ---- Shared writers ----------------------------------------------------------------------\n\n" + \
-    function_block(writer, "to_table") + function_block(writer, "clean_json")
+    function_block(writer, "to_table") + function_block(writer, "refresh_sql_endpoint") + function_block(writer, "clean_json")
 ENGINE = "".join([config, prices] + rules) + news_defs + helpers
 # The stock lookup also needs the NSE universe loaders (F&O lots, Nifty 50).
 LOOKUP_ENGINE = "".join([config, cell_starting("---- Universe"), prices] + rules) + news_defs + helpers

@@ -1186,6 +1186,26 @@ def to_table(pdf, name, mode="overwrite"):
     log(f"{name}: {len(pdf)} rows ({mode})")
 
 
+def refresh_sql_endpoint():
+    """Ask Fabric to sync the lakehouse SQL analytics endpoint with the tables just written.
+
+    The StockKing Data Agent reads through that endpoint, and its automatic sync can lag by hours
+    (on 3 Dec 2026 it still showed 16 Nov data). Failing here never fails the scan."""
+    try:
+        import sempy.fabric as fabric  # Semantic Link, preinstalled in the Fabric Spark runtime
+        client = fabric.FabricRestClient()
+        ws, lh = fabric.get_workspace_id(), fabric.get_lakehouse_id()
+        props = client.get(f"v1/workspaces/{ws}/lakehouses/{lh}").json()["properties"]["sqlEndpointProperties"]
+        url = f"v1/workspaces/{ws}/sqlEndpoints/{props['id']}/refreshMetadata"
+        try:
+            res = client.post(url, json={}, lro_wait=True)
+        except TypeError:  # older Semantic Link without lro_wait
+            res = client.post(url, json={})
+        log(f"SQL endpoint refresh: HTTP {res.status_code}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"SQL endpoint refresh skipped: {str(exc)[:150]}")
+
+
 def clean_json(value):
     """NaN/inf are not valid JSON; the app reads this file, so turn them into null."""
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
@@ -1260,6 +1280,14 @@ def load_all_nse():
     return out
 
 
+def num_or_none(value):
+    try:
+        f = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) or f <= 0 else round(f, 2)
+
+
 def load_bse_only():
     """Companies traded on BSE but not listed on NSE, from BSE's public daily price file (bhavcopy).
 
@@ -1287,8 +1315,12 @@ def load_bse_only():
             isin, tick = r["ISIN"].strip(), r["TckrSymb"].strip().upper()
             if not tick or isin in NSE_ISINS or not re.fullmatch(r"[A-Z0-9&-]{1,20}", tick):
                 continue
+            close, prev_close = num_or_none(r.get("ClsPric")), num_or_none(r.get("PrvsClsgPric"))
             out[f"{tick}.BO"] = {"name": r["FinInstrmNm"].strip() or tick, "industry": "", "exchange": "BSE",
-                                 "display": tick, "bse_code": r["FinInstrmId"].strip(), "aliases": r["FinInstrmId"].strip()}
+                                 "display": tick, "bse_code": r["FinInstrmId"].strip(), "aliases": r["FinInstrmId"].strip(),
+                                 # Last close from the price file, shown when Yahoo has no history for the stock.
+                                 "close": close, "close_date": day.isoformat(),
+                                 "change_pct": round((close - prev_close) / prev_close * 100, 2) if close and prev_close else None}
         log(f"BSE bhavcopy {day}: {len(df)} stocks, {len(out)} not listed on NSE")
         return out
     log("BSE bhavcopy not available for the last week; BSE-only stocks skipped")
@@ -1320,8 +1352,38 @@ NIFTY_3M = ret(NIFTY, 63)
 NIFTY_BIAS = evaluate(NIFTY)["bias"]
 # New listings (from 5 sessions) are kept and get a simpler "new listing" read below.
 PRICES, FAILED = fetch_many(MY_SYMBOLS, min_sessions=5, workers=12)
+FIRST_FAILED = len(FAILED)
+
+
+def retry_prices(sym):
+    """Second try for a symbol that failed: most failures are rate limits or timeouts (the same symbol
+    loads moments later). BSE-only stocks are also tried by their BSE code (e.g. 539337.BO), which Yahoo
+    uses for some companies. Listings with 2-4 sessions are accepted here as new listings."""
+    tickers = [yahoo_symbol(sym)]
+    code = (BSE_ONLY.get(sym) or {}).get("bse_code")
+    if code:
+        tickers.append(f"{code}.BO")
+    last = ""
+    for ticker in tickers:
+        try:
+            return sym, fetch_history(ticker, min_sessions=2), None
+        except Exception as exc:  # noqa: BLE001
+            last = str(exc)[:200]
+    return sym, None, last
+
+
+if FAILED:
+    time.sleep(5)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for sym, df, err in pool.map(retry_prices, list(FAILED)):
+            if df is not None:
+                PRICES[sym] = df
+                FAILED.pop(sym, None)
+            else:
+                FAILED[sym] = err
 log(f"Lookup part {LOOKUP_SHARD}/{LOOKUP_SHARDS}: {len(MY_SYMBOLS)} of {len(LOOKUP)} symbols "
-    f"({len(BSE_ONLY)} BSE-only in total), prices ok {len(PRICES)}, failed {len(FAILED)}; Nifty {NIFTY_BIAS}")
+    f"({len(BSE_ONLY)} BSE-only in total), prices ok {len(PRICES)}, failed {FIRST_FAILED} then {len(FAILED)} "
+    f"after retry; Nifty {NIFTY_BIAS}")
 
 
 def info_of(sym):
@@ -1687,7 +1749,62 @@ for sym, raw in PRICES.items():
                            "r": res["sentiment"], "e": is_etf, "a": meta.get("aliases", "")[:120]})
     except Exception as exc:  # noqa: BLE001
         FAILED[sym] = f"profile: {str(exc)[:150]}"
-log(f"Profiles: {len(PROFILES)} built, failures {len(FAILED)}")
+
+
+def no_data_profile(sym, meta, common, reason):
+    """Every listed stock stays searchable. When no usable price history exists (a brand-new listing, a
+    rarely traded BSE stock, or a symbol the free source doesn't carry), say so plainly instead of hiding it."""
+    sessions = re.search(r"only (\d+) sessions", reason or "")
+    why = (f"it has only {sessions.group(1)} trading session(s) of price history so far" if sessions
+           else "the free price source (Yahoo Finance) has no daily price history for it")
+    close = meta.get("close")
+    is_etf = sym in ETFS and sym not in NIFTY500
+    res = ({"sentiment": "Not applicable", "score": 0, "latest_quarter": None, "quarters": [],
+            "points": ["ETFs don't report quarterly results; the price follows what the fund tracks."]} if is_etf
+           else results_view((FUND.get(sym) or {}).get("quarters") or []))
+    return {
+        **common, "is_etf": is_etf, "as_of": meta.get("close_date"),
+        "price": {"close": close, "change_pct": meta.get("change_pct"), "ret_1w": None, "ret_1m": None, "ret_3m": None,
+                  "ret_6m": None, "ret_1y": None, "high_52w": None, "low_52w": None,
+                  "pct_from_52w_high": None, "pct_from_52w_low": None},
+        "technicals": {"rsi": None, "adx": None, "macd": None, "atr": None, "sma20": None, "sma50": None, "sma200": None,
+                       "vol_ratio": None, "supertrend": "", "traded_value_cr": None},
+        "score": {"bull": None, "bear": None, "net": None, "bias": "No price data"},
+        "verdict": {"action": "No price data", "tone": "neutral",
+                    "headline": f"{meta['name']} is listed on {common['exchange']}, but {why}, so StockKing can't score it yet.",
+                    "new_buyers": "Check the live price and chart with your broker before trading; there is no signal here.",
+                    "holders": "No signal: StockKing needs daily prices to judge the trend and set a stop."},
+        "upside": {"target1": None, "target1_pct": None, "target2": None, "target2_pct": None, "stop": None,
+                   "stop_pct": None, "high_52w": None, "high_52w_pct": None,
+                   "pattern": None, "pattern_target": None, "pattern_target_pct": None},
+        "levels": {"long": {}, "short": {}, "high_20d": None, "low_20d": None},
+        "patterns": [], "swing_setups": [], "candles": [], "bullish": [], "bearish": [],
+        "notes": [f"No usable price history: {why}"] + (["Last close is from BSE's daily price file"] if close is not None else []),
+        "extended": [], "crashed": [], "results": res,
+    }
+
+
+for sym in MY_SYMBOLS:
+    if sym in PROFILES:
+        continue
+    try:
+        meta = info_of(sym)
+        exchange = meta.get("exchange", "NSE")
+        common = {"symbol": sym, "display_symbol": meta.get("display", sym), "exchange": exchange,
+                  "bse_code": meta.get("bse_code", ""), "company": meta["name"], "industry": meta.get("industry", ""),
+                  "in_fno": sym in FNO_STOCKS, "lot_size": (FNO_STOCKS.get(sym) or {}).get("lot"),
+                  "in_nifty50": sym in NIFTY50, "in_nifty500": sym in NIFTY500, "generated_at": RUN_TS.isoformat(),
+                  "market_bias": NIFTY_BIAS}
+        prof = no_data_profile(sym, meta, common, FAILED.get(sym, ""))
+        PROFILES[sym] = prof
+        INDEX_ROWS.append({"s": sym, "d": common["display_symbol"], "x": exchange, "n": meta["name"],
+                           "i": meta.get("industry", ""), "b": "No price data", "v": "No price data", "t": "neutral",
+                           "p": prof["price"]["close"], "c": prof["price"]["change_pct"],
+                           "r": prof["results"]["sentiment"], "e": prof["is_etf"], "a": meta.get("aliases", "")[:120]})
+    except Exception as exc:  # noqa: BLE001
+        log(f"{sym}: could not add a basic entry ({str(exc)[:100]})")
+log(f"Profiles: {len(PROFILES)} of {len(MY_SYMBOLS)} symbols searchable; "
+    f"{sum(1 for p in PROFILES.values() if p['score']['bias'] == 'No price data')} without price history")
 if PATTERN_ERRORS:
     log(f"Pattern detector errors: {PATTERN_ERRORS}")
 
@@ -1710,4 +1827,5 @@ to_table(pd.DataFrame([{
     "patterns": "; ".join(f"{q['name']} ({q['status']})" for q in p["patterns"]),
     "swing_setups": "; ".join(q["name"] for q in p["swing_setups"]),
 } for p in PROFILES.values()]), f"stock_profiles_part{LOOKUP_SHARD}")
+refresh_sql_endpoint()
 log(f"Stock lookup written: {len(PROFILES)} profiles ({round(time.time() - STARTED, 1)}s)")

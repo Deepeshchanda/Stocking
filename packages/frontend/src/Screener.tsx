@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronDown, Flame, Newspaper, Sparkles, Star, Tre
 import type { AppFunctionsSchema } from '@rayfin-app/functions/types';
 
 import { ChipGroup, FilterBar, SearchBox, SortSelect, Toggle } from '@/components/filters';
+import { FirstSuggested } from '@/components/FirstSuggested';
 import { ScanStrip, type ScanJob } from '@/components/ScanStrip';
 import { MetalsSection } from './Metals';
 import { SectorSection } from './Sectors';
@@ -345,13 +346,18 @@ function IdeaCard({ idea, watch, quote, runAt, highlighted }: { idea: TradeIdea;
           </div>
           <p className="truncate text-200 text-muted-foreground">{idea.company}</p>
           <p className="mt-100 text-200 text-muted-foreground">
-            <span className="font-semibold text-foreground">Suggested</span> {shortIst(idea.firstSuggested ?? runAt)}
-            <span aria-hidden="true"> · </span>
             <span className="font-semibold text-foreground">Refreshed</span> {shortIst(runAt)}
           </p>
         </div>
         <WatchButton symbol={idea.symbol} watch={watch} />
       </div>
+      <FirstSuggested
+        firstSuggested={idea.firstSuggested}
+        firstPrice={idea.firstPrice}
+        priceNow={quote?.ok && quote.price !== null ? quote.price : idea.close}
+        runAt={runAt}
+        side={idea.side}
+      />
       <div className="flex flex-wrap gap-100">
         {idea.isNew ? <NewBadge /> : null}
         <Badge className={biasTone(idea.bias)}>{idea.bias}</Badge>
@@ -1042,7 +1048,7 @@ export function Screener({ section }: { section: ScreenerSection }) {
         <EmptyState title="No screener data yet" hint={report.error ?? 'Press “Run fresh scan” to start.'} />
       ) : (
         <>
-          {section === 'top' ? <TopPicksSection ideas={report.ideas} sectors={report.sectors} live={live.quotes} /> : null}
+          {section === 'top' ? <TopPicksSection ideas={report.ideas} sectors={report.sectors} live={live.quotes} runAt={report.runAt} /> : null}
           {section === 'market' ? <MarketSection indices={report.indices} /> : null}
           {section === 'market' ? <SectorSection sectors={report.sectors} /> : null}
           {section === 'metals' ? <MetalsSection metals={report.metals} /> : null}

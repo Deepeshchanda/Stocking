@@ -1605,8 +1605,12 @@ HISTORY = load_history()
 FIRST = (HISTORY.assign(run_id=HISTORY["run_id"].astype(str)).sort_values("run_id")
          .groupby(["side", "symbol"], as_index=False).first()) if not HISTORY.empty else pd.DataFrame()
 FIRST_SEEN = {(r.side, r.symbol): run_time(r.run_id).isoformat() for r in FIRST.itertuples()} if not FIRST.empty else {}
+# The scan's closing price when the idea was first suggested, so the app can show how far it has moved since.
+FIRST_PRICE = ({(r.side, r.symbol): (None if pd.isna(r.close) else round(float(r.close), 2)) for r in FIRST.itertuples()}
+               if not FIRST.empty and "close" in FIRST.columns else {})
 for row in long_rows + short_rows + mom_rows:
     row["first_suggested"] = FIRST_SEEN.get((row["side"], row["symbol"]), RUN_TS.isoformat())
+    row["first_price"] = FIRST_PRICE.get((row["side"], row["symbol"]), row.get("close"))
 CURRENT_PICKS = set(zip(PICKS["side"], PICKS["symbol"])) if not PICKS.empty else set()
 
 
@@ -1950,6 +1954,26 @@ def to_table(pdf, name, mode="overwrite"):
     log(f"{name}: {len(pdf)} rows ({mode})")
 
 
+def refresh_sql_endpoint():
+    """Ask Fabric to sync the lakehouse SQL analytics endpoint with the tables just written.
+
+    The StockKing Data Agent reads through that endpoint, and its automatic sync can lag by hours
+    (on 3 Dec 2026 it still showed 16 Nov data). Failing here never fails the scan."""
+    try:
+        import sempy.fabric as fabric  # Semantic Link, preinstalled in the Fabric Spark runtime
+        client = fabric.FabricRestClient()
+        ws, lh = fabric.get_workspace_id(), fabric.get_lakehouse_id()
+        props = client.get(f"v1/workspaces/{ws}/lakehouses/{lh}").json()["properties"]["sqlEndpointProperties"]
+        url = f"v1/workspaces/{ws}/sqlEndpoints/{props['id']}/refreshMetadata"
+        try:
+            res = client.post(url, json={}, lro_wait=True)
+        except TypeError:  # older Semantic Link without lro_wait
+            res = client.post(url, json={})
+        log(f"SQL endpoint refresh: HTTP {res.status_code}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"SQL endpoint refresh skipped: {str(exc)[:150]}")
+
+
 to_table(OVERVIEW, "nifty_overview")
 to_table(SIGNALS, "stock_signals")
 to_table(PICKS, "daily_picks")
@@ -1964,6 +1988,7 @@ if not TOP_BACKFILL.empty:
     to_table(pd.concat([TOP_BACKFILL, TOP_NEW], ignore_index=True), "top_picks_history", mode="append")
 elif not TOP_NEW.empty:
     to_table(TOP_NEW, "top_picks_history", mode="append")
+refresh_sql_endpoint()
 if PATTERN_ERRORS:
     log(f"Pattern detector errors: {PATTERN_ERRORS}")
 

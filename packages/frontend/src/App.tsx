@@ -5,6 +5,7 @@ import { useTheme } from '@/hooks/theme.context';
 import { DownloadReport } from '@/components/DownloadReport';
 import { cn } from '@/lib/utils';
 import { Accuracy } from './Accuracy';
+import { AskStockKing } from './AskStockKing';
 import { Screener, type ScreenerSection } from './Screener';
 import { StockSearch } from './StockSearch';
 import { TopPicksHistory } from './TopPicksHistory';
@@ -13,7 +14,7 @@ import { WatchlistDesk } from './WatchlistDesk';
 type View = ScreenerSection | 'accuracy' | 'watchlist' | 'stock';
 
 const VIEWS: ReadonlyArray<readonly [View, string, string]> = [
-  ['top', '🏆 Top picks', 'At most 3 of today’s most reliable setups, with the reasons, and how earlier picks have done'],
+  ['top', '🏆 Top picks', 'At most 3 of today’s most reliable setups. Tap a card to flip it and see why it was picked'],
   ['stock', '🔎 Stock search', 'Any NSE or BSE stock or ETF: patterns, buy or sell, upside and quarterly results'],
   ['market', '📊 Market', 'Nifty, Bank Nifty, VIX, breadth and the sector outlook'],
   ['ideas', '✨ Ideas', 'Fresh longs, momentum leaders and shorts'],
@@ -132,7 +133,9 @@ function App() {
           {view === 'top' ? <TopPicksHistory /> : null}
         </main>
 
-        <footer className="border-t border-border pt-400 text-200 text-muted-foreground">
+        <AskStockKing />
+
+        <footer className="border-t border-border pb-[72px] pt-400 text-200 text-muted-foreground">
           Rule-based technical screen on free, possibly delayed data. It can’t predict prices and isn’t investment advice. DYOR. 🫡
         </footer>
       </div>

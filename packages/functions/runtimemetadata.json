@@ -2,6 +2,30 @@
   "schemaVersion": "2.0",
   "functions": [
     {
+      "functionName": "askStockKing",
+      "delegateParameters": [
+        {
+          "name": "question",
+          "type": "string",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext<Record<string, unknown>, AudienceType.Fabric>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Fabric"
+      ]
+    },
+    {
       "functionName": "getScreener",
       "delegateParameters": [
         {

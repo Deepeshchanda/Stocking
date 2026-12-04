@@ -76,6 +76,7 @@ os.makedirs(report_dir, exist_ok=True)
 to_table(pd.DataFrame([{**{k: v for k, v in e.items() if not isinstance(v, list)},
                         "why": " | ".join(e["why"]), "risks": " | ".join(e["risks"]), "run_date": RUN_DATE} for e in ETFS]),
          "metal_etfs")
+refresh_sql_endpoint()
 with open(f"{report_dir}/metals.json", "w", encoding="utf-8") as fh:
     json.dump(clean_json({"generated_at": RUN_TS.isoformat(), "etfs": ETFS, "drivers": DRIVER_ROWS,
                           "gold_inr_10g": GOLD_INR_10G, "news": METAL_NEWS, "log": LOG[-20:]}),

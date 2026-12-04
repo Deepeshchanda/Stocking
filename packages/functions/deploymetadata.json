@@ -2,6 +2,51 @@
   "runtime": "TypeScript",
   "functionsMetadata": [
     {
+      "name": "askStockKing",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "askStockKing"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Fabric",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Fabric"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<AgentAnswer>",
+        "fabricFunctionParameters": [
+          {
+            "name": "question",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<Record<string, unknown>, AudienceType.Fabric>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'askStockKing',\n  async (\n    question: string,\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Fabric>\n  ): Promise<AgentAnswer> => askDataAgent(ctx.Tokens.Fabric, typeof question === 'string' ? question : ''),\n  []\n)"
+    },
+    {
       "name": "getScreener",
       "scriptFile": "src\\function_app.ts",
       "bindings": [
@@ -119,7 +164,7 @@
           }
         ]
       },
-      "functionCode": "udf.func(\n  'getStockIndex',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockIndex> => {\n    try {\n      const response = await fetch(STOCK_INDEX_URL, {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(20000),\n      });\n      if (response.status === 404) {\n        return emptyIndex('The stock list is not built yet. Press Refresh to run the stock lookup notebook.');\n      }\n      if (!response.ok) return emptyIndex(httpError('OneLake', response.status));\n      return mapIndex((await response.json()) as Record<string, unknown>);\n    } catch (error) {\n      console.error('getStockIndex failed', error instanceof Error ? error.name : 'unknown');\n      return emptyIndex('Could not read the stock list from the Lakehouse.');\n    }\n  },\n  []\n)"
+      "functionCode": "udf.func(\n  'getStockIndex',\n  async (\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockIndex> => {\n    const headers = { Authorization: `Bearer ${ctx.Tokens.Storage}` };\n    const read = async (url: string): Promise<StockIndex> => {\n      const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });\n      if (response.status === 404) {\n        return emptyIndex('The stock list is not built yet. Press Refresh to run the stock lookup notebooks.');\n      }\n      if (!response.ok) return emptyIndex(httpError('OneLake', response.status));\n      return mapIndex((await response.json()) as Record<string, unknown>);\n    };\n    try {\n      // Each lookup part writes its own slice; read them together and merge. A part that times out\n      // or fails is retried once, because a missing part silently drops about a quarter of all stocks.\n      const readPart = async (part: number): Promise<StockIndex> => {\n        const first = await read(stockIndexPartUrl(part)).catch(() => emptyIndex('Part unavailable.'));\n        return first.ok ? first : read(stockIndexPartUrl(part)).catch(() => emptyIndex('Part unavailable.'));\n      };\n      const parts = await Promise.all(Array.from({ length: LOOKUP_PARTS }, (_, i) => readPart(i + 1)));\n      const merged = mergeIndexes(parts, LOOKUP_PARTS);\n      return merged.ok ? merged : await read(STOCK_INDEX_URL);\n    } catch (error) {\n      console.error('getStockIndex failed', error instanceof Error ? error.name : 'unknown');\n      return emptyIndex('Could not read the stock list from the Lakehouse.');\n    }\n  },\n  []\n)"
     },
     {
       "name": "getStockProfile",
@@ -164,7 +209,7 @@
           }
         ]
       },
-      "functionCode": "udf.func(\n  'getStockProfile',\n  async (\n    symbol: string,\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockProfile> => {\n    const sym = symbol.trim().toUpperCase().replace(/\\.NS$/, '');\n    if (!STOCK_SYMBOL.test(sym)) return emptyProfile(sym, 'Not a valid NSE symbol.');\n    try {\n      const response = await fetch(stockUrl(sym), {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(15000),\n      });\n      if (response.status === 404) {\n        return emptyProfile(sym, `${sym} is not covered. The lookup covers stocks and ETFs listed on NSE.`);\n      }\n      if (!response.ok) return emptyProfile(sym, httpError('OneLake', response.status));\n      const raw = (await response.json()) as Record<string, unknown>;\n      // ETFs don't report results, so there are no results headlines to look for.\n      const news = raw.is_etf === true ? [] : await fetchResultsNews(sym, typeof raw.company === 'string' ? raw.company : sym);\n      return mapProfile(raw, news);\n    } catch (error) {\n      console.error('getStockProfile failed', error instanceof Error ? error.name : 'unknown');\n      return emptyProfile(sym, 'Could not read this stock from the Lakehouse.');\n    }\n  },\n  []\n)"
+      "functionCode": "udf.func(\n  'getStockProfile',\n  async (\n    symbol: string,\n    ctx: RayfinContext<Record<string, unknown>, AudienceType.Storage>\n  ): Promise<StockProfile> => {\n    const sym = symbol.trim().toUpperCase().replace(/\\.NS$/, '');\n    if (!STOCK_SYMBOL.test(sym)) return emptyProfile(sym, 'Not a valid NSE symbol.');\n    try {\n      const response = await fetch(stockUrl(sym), {\n        headers: { Authorization: `Bearer ${ctx.Tokens.Storage}` },\n        signal: AbortSignal.timeout(15000),\n      });\n      if (response.status === 404) {\n        return emptyProfile(sym, `${sym} is not covered. The lookup covers stocks and ETFs traded on NSE and BSE.`);\n      }\n      if (!response.ok) return emptyProfile(sym, httpError('OneLake', response.status));\n      const raw = (await response.json()) as Record<string, unknown>;\n      // ETFs don't report results, so there are no results headlines to look for.\n      const news = raw.is_etf === true ? [] : await fetchResultsNews(sym, typeof raw.company === 'string' ? raw.company : sym);\n      return mapProfile(raw, news);\n    } catch (error) {\n      console.error('getStockProfile failed', error instanceof Error ? error.name : 'unknown');\n      return emptyProfile(sym, 'Could not read this stock from the Lakehouse.');\n    }\n  },\n  []\n)"
     },
     {
       "name": "getTopPicksHistory",

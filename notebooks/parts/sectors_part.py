@@ -131,6 +131,7 @@ os.makedirs(report_dir, exist_ok=True)
 flat = pd.DataFrame([{**{k: v for k, v in s.items() if not isinstance(v, list)},
                       "why": " | ".join(s["why"]), "risks": " | ".join(s["risks"]), "run_date": RUN_DATE} for s in SECTORS])
 to_table(flat, "sector_outlook")
+refresh_sql_endpoint()
 with open(f"{report_dir}/sectors.json", "w", encoding="utf-8") as fh:
     json.dump(clean_json({"generated_at": RUN_TS.isoformat(), "sectors": SECTORS, "log": LOG[-20:]}),
               fh, default=str, indent=1, allow_nan=False)

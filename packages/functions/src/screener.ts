@@ -5,18 +5,19 @@
  * the browser never receives raw provider output.
  */
 
-export const WORKSPACE_ID = '445dd513-4a50-47eb-b0e8-4d17061fc1ff';
-export const LAKEHOUSE_ID = '323cab4d-8b1c-446a-9985-307f63729ef8';
+// "Data Agent 001" workspace, Deepesh folder (moved from the trial workspace 445dd513-… on 3 Dec 2026).
+export const WORKSPACE_ID = '5e8a9802-264f-4727-bc9a-c60f77977ca9';
+export const LAKEHOUSE_ID = '83a39935-9055-4cdf-8e00-edbfa95f5474';
 /** The notebooks a refresh runs in parallel; each writes its own report file. */
 export const NOTEBOOKS = [
-  { key: 'main', label: 'Stocks, F&O and news', id: 'b1f578ee-e8ad-4154-97ce-067525b7435d' },
-  { key: 'sectors', label: 'Sector outlook', id: '19752410-5c47-4fc1-8492-c4e348ef2858' },
-  { key: 'metals', label: 'Gold & Silver', id: '5636c5e6-7004-4d70-9c15-f8c2728bb40b' },
+  { key: 'main', label: 'Stocks, F&O and news', id: '29a15a82-7b32-42bb-bcca-aee36e068a21' },
+  { key: 'sectors', label: 'Sector outlook', id: '39d606f8-609c-4cd2-a5d7-74130dd4f5f5' },
+  { key: 'metals', label: 'Gold & Silver', id: '64c3b905-f0e7-4b24-be40-3f8b25fe35b2' },
   // The stock lookup is split into four parts that run at the same time (see notebooks/build_notebooks.py).
-  { key: 'lookup1', label: 'Stock lookup 1/4', id: 'c8ad0dec-d8f0-4805-a590-a435a315ac9d' },
-  { key: 'lookup2', label: 'Stock lookup 2/4', id: '321691b3-be07-4540-8eb6-9193654c65b3' },
-  { key: 'lookup3', label: 'Stock lookup 3/4', id: '83d4d732-3b88-47fc-b62d-e6fac9be950a' },
-  { key: 'lookup4', label: 'Stock lookup 4/4', id: '0abf1447-2eb5-45c7-97da-7ef998e43c8c' },
+  { key: 'lookup1', label: 'Stock lookup 1/4', id: '6473a8e6-a0ad-4af6-bf58-dd32557e8861' },
+  { key: 'lookup2', label: 'Stock lookup 2/4', id: 'd4cc507f-5fcc-44f4-9068-01376a74e1d9' },
+  { key: 'lookup3', label: 'Stock lookup 3/4', id: '6a8d3bd8-1544-4771-9b29-948ebddcb3ca' },
+  { key: 'lookup4', label: 'Stock lookup 4/4', id: 'fb2b4b18-9c9a-4d13-9076-5777bcb38e1d' },
 ] as const;
 
 export const ACCURACY_URL =
@@ -92,6 +93,8 @@ export interface TradeIdea {
   isNew: boolean;
   /** ISO time this pick was first suggested by any scan. */
   firstSuggested: string | null;
+  /** Scan close when the idea was first suggested (null for reports written before this was added). */
+  firstPrice: number | null;
 }
 
 export interface FnoIdea {
@@ -446,6 +449,7 @@ export function mapReport(raw: Raw): ScreenerReport {
       inFno: p.in_fno === true,
       isNew: p.is_new === true,
       firstSuggested: str(p.first_suggested, 40) || null,
+      firstPrice: num(p.first_price),
     })),
     fno: rows(raw.fno, 40).map((f) => ({
       symbol: str(f.symbol, 20),

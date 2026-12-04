@@ -20,6 +20,7 @@ services:
       - http://localhost:5174
       - http://127.0.0.1:5174
       - https://rural-maple-1b5fe9518c-centralindia.webapp.fabricapps.net
+      - https://full-sun-adca81928d-eastus2.webapp.fabricapps.net
   data:
     enabled: true
     path: packages/data

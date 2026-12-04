@@ -1135,6 +1135,26 @@ def to_table(pdf, name, mode="overwrite"):
     log(f"{name}: {len(pdf)} rows ({mode})")
 
 
+def refresh_sql_endpoint():
+    """Ask Fabric to sync the lakehouse SQL analytics endpoint with the tables just written.
+
+    The StockKing Data Agent reads through that endpoint, and its automatic sync can lag by hours
+    (on 3 Dec 2026 it still showed 16 Nov data). Failing here never fails the scan."""
+    try:
+        import sempy.fabric as fabric  # Semantic Link, preinstalled in the Fabric Spark runtime
+        client = fabric.FabricRestClient()
+        ws, lh = fabric.get_workspace_id(), fabric.get_lakehouse_id()
+        props = client.get(f"v1/workspaces/{ws}/lakehouses/{lh}").json()["properties"]["sqlEndpointProperties"]
+        url = f"v1/workspaces/{ws}/sqlEndpoints/{props['id']}/refreshMetadata"
+        try:
+            res = client.post(url, json={}, lro_wait=True)
+        except TypeError:  # older Semantic Link without lro_wait
+            res = client.post(url, json={})
+        log(f"SQL endpoint refresh: HTTP {res.status_code}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"SQL endpoint refresh skipped: {str(exc)[:150]}")
+
+
 def clean_json(value):
     """NaN/inf are not valid JSON; the app reads this file, so turn them into null."""
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
@@ -1230,6 +1250,7 @@ os.makedirs(report_dir, exist_ok=True)
 to_table(pd.DataFrame([{**{k: v for k, v in e.items() if not isinstance(v, list)},
                         "why": " | ".join(e["why"]), "risks": " | ".join(e["risks"]), "run_date": RUN_DATE} for e in ETFS]),
          "metal_etfs")
+refresh_sql_endpoint()
 with open(f"{report_dir}/metals.json", "w", encoding="utf-8") as fh:
     json.dump(clean_json({"generated_at": RUN_TS.isoformat(), "etfs": ETFS, "drivers": DRIVER_ROWS,
                           "gold_inr_10g": GOLD_INR_10G, "news": METAL_NEWS, "log": LOG[-20:]}),

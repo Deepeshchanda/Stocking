@@ -46,7 +46,19 @@ import {
   type TopPicksHistory,
 } from './lookup.js';
 
+import { askDataAgent, type AgentAnswer } from './data-agent.js';
+
 const udf = new UserDataFunctions();
+
+/** Asks the StockKing Data Agent (Fabric data agent over stockking_lh) a plain-English question. */
+udf.func(
+  'askStockKing',
+  async (
+    question: string,
+    ctx: RayfinContext<Record<string, unknown>, AudienceType.Fabric>
+  ): Promise<AgentAnswer> => askDataAgent(ctx.Tokens.Fabric, typeof question === 'string' ? question : ''),
+  []
+);
 
 const JOB_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 
@@ -128,10 +140,13 @@ udf.func(
       return mapIndex((await response.json()) as Record<string, unknown>);
     };
     try {
-      // Each lookup part writes its own slice; read them together and merge.
-      const parts = await Promise.all(
-        Array.from({ length: LOOKUP_PARTS }, (_, i) => read(stockIndexPartUrl(i + 1)).catch(() => emptyIndex('Part unavailable.')))
-      );
+      // Each lookup part writes its own slice; read them together and merge. A part that times out
+      // or fails is retried once, because a missing part silently drops about a quarter of all stocks.
+      const readPart = async (part: number): Promise<StockIndex> => {
+        const first = await read(stockIndexPartUrl(part)).catch(() => emptyIndex('Part unavailable.'));
+        return first.ok ? first : read(stockIndexPartUrl(part)).catch(() => emptyIndex('Part unavailable.'));
+      };
+      const parts = await Promise.all(Array.from({ length: LOOKUP_PARTS }, (_, i) => readPart(i + 1)));
       const merged = mergeIndexes(parts, LOOKUP_PARTS);
       return merged.ok ? merged : await read(STOCK_INDEX_URL);
     } catch (error) {

@@ -6,10 +6,10 @@ import { PriceChart } from '@/components/PriceChart';
 import { ErrorState, LoadingState } from '@/components/states';
 import { shortIst, useLiveQuotes } from '@/lib/live-quotes';
 import { getRayfinClient } from '@/lib/rayfin-client';
+import { searchStocks } from '@/lib/stock-search';
 import { cn } from '@/lib/utils';
 
 type StockIndex = AppFunctionsSchema['getStockIndex']['output'];
-type Entry = StockIndex['stocks'][number];
 type Profile = AppFunctionsSchema['getStockProfile']['output'];
 type Pattern = Profile['patterns'][number];
 
@@ -38,19 +38,6 @@ const STATUS: Record<string, string> = {
   Active: 'bg-success/15 text-success',
   Info: 'bg-muted text-muted-foreground',
 };
-
-/** Matches by symbol first, then by company name. */
-function searchStocks(stocks: Entry[], query: string, max = 8): Entry[] {
-  const q = query.trim().toUpperCase();
-  if (!q) return [];
-  const starts = stocks.filter((s) => s.displaySymbol.startsWith(q));
-  const contains = stocks.filter(
-    (s) =>
-      !s.displaySymbol.startsWith(q) &&
-      (s.displaySymbol.includes(q) || s.company.toUpperCase().includes(q) || s.aliases.toUpperCase().includes(q))
-  );
-  return [...starts, ...contains].slice(0, max);
-}
 
 function Card({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (
@@ -432,7 +419,7 @@ export function StockSearch({ symbol, onSelect }: { symbol: string | null; onSel
       {index && !index.ok ? <p className="glass rounded-3xl p-500 text-300">{index.error}</p> : null}
       {index?.ok && index.partsLoaded < index.partsTotal ? (
         <p className="rounded-2xl bg-primary/10 px-400 py-200 text-200 text-brand-foreground">
-          {index.partsLoaded} of {index.partsTotal} parts of the stock list are ready; the rest are still being built, so some stocks may be missing for a few minutes.
+          Only {index.partsLoaded} of {index.partsTotal} parts of the stock list loaded, so some stocks are missing from search. Reload the page to try again; if it keeps happening, press Refresh to rebuild the stock lookup.
         </p>
       ) : null}
 
